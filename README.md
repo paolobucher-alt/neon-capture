@@ -12,5 +12,5 @@ Sul computer: frecce della tastiera, spazio per fermarsi.
 
 1. **Basi e primo movimento**: canvas, game loop, swipe. *(fatto)*
 2. **Meccanica di base**: tracciare linee, conquistare aree, nemici, vite. *(fatto)*
-3. **Stile neon**: bagliori, particelle, suoni, menu.
+3. **Stile neon**: bagliori, particelle, suoni, menu. *(fatto)*
 4. **Power-up, livelli e pubblicazione** su itch.io.
