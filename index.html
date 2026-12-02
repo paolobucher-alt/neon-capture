@@ -16,6 +16,8 @@
     --player: #ff3cac;    /* magenta neon: il giocatore e la sua scia */
     --enemy: #ffe600;     /* giallo: il nemico che rimbalza */
     --spark: #ff7a1a;     /* arancione: la scintilla sul bordo */
+    --power: #7cff6b;     /* verde: i power-up */
+    --ice: #8fb8ff;       /* azzurro: nemici congelati */
     --text: #c9c6e8;      /* testo */
     --muted: #7a76a3;     /* testo secondario */
     --font: "Space Grotesk", system-ui, sans-serif;
@@ -31,7 +33,7 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     padding-block: 10px;
     padding-left: max(16px, env(safe-area-inset-left, 0px));
     padding-right: max(16px, env(safe-area-inset-right, 0px));
@@ -49,12 +51,15 @@
     color: #e9fdff;
     text-shadow: 0 0 4px var(--line), 0 0 12px var(--line), 0 0 24px var(--line);
   }
-  .hud { display: flex; align-items: center; gap: 20px; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+  .hud {
+    display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+    gap: 4px 16px; font-size: 0.85rem; font-variant-numeric: tabular-nums;
+  }
   .hud b { color: var(--line); text-shadow: 0 0 6px var(--line); }
   .vite { color: var(--player); letter-spacing: 0.15em; text-shadow: 0 0 6px var(--player); }
   button {
     font: inherit;
-    font-size: 0.8rem;
+    font-size: 0.75rem;
     color: var(--muted);
     background: none;
     border: 1px solid var(--grid);
@@ -70,7 +75,7 @@
     flex: none;
     border-radius: 6px;
   }
-  p { margin: 0; font-size: 0.8rem; color: var(--muted); text-align: center; max-width: 38ch; }
+  p { margin: 0; font-size: 0.78rem; color: var(--muted); text-align: center; max-width: 40ch; }
 </style>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Monoton&family=Space+Grotesk:wght@500;700&display=swap">
 </head>
@@ -78,75 +83,163 @@
 
 <h1>Fluxline</h1>
 <div class="hud">
-  <span>Area <b id="percentuale">0%</b> / 75%</span>
+  <span>Liv <b id="livello">1</b></span>
+  <span>Area <b id="percentuale">0%</b> / <span id="obiettivo">75%</span></span>
+  <span><b id="punti">0</b> punti</span>
   <span class="vite" id="vite">●●●</span>
   <button id="audio" type="button">Suono: sì</button>
 </div>
 <canvas id="gioco"></canvas>
-<p>Swipe per muoverti. Esci dal bordo per tracciare una linea e chiudila su un altro bordo per conquistare l'area. Non farti toccare dal nemico giallo mentre disegni, né dalla scintilla arancione.</p>
+<p>Swipe per muoverti, tocca per fermarti. Chiudi le linee per conquistare aree: più sono grandi, più punti. Racchiudi i rombi verdi per i potenziamenti.</p>
 
 <script>
 // =====================================================================
-// PASSO 3: lo stile neon.
-// La logica del gioco è la stessa del passo 2. Le novità sono:
-//   - sezione 9:  il disegno a "strati" con il bagliore
-//   - sezione 10: le PARTICELLE
-//   - sezione 11: i SUONI, creati dal browser senza file audio
-//   - la schermata iniziale (stato "menu") e la scossa dello schermo
+// PASSO 4: livelli, punteggio e power-up.
+// Novità rispetto al passo 3 (cercale nei commenti):
+//   - sezione 1:  i LIVELLI, descritti come dati in una tabella
+//   - sezione 2:  campi con FORME diverse (non solo rettangoli)
+//   - sezione 5:  sul bordo il giocatore segue gli angoli da solo
+//   - sezione 3:  PUNTEGGIO con moltiplicatore per le aree grandi
+//   - sezione 6b: i POWER-UP, che si prendono racchiudendoli
 // =====================================================================
 
-// ---------- 1. IL CAMPO COME GRIGLIA ----------
+// ---------- 1. IL CAMPO E I LIVELLI ----------
 const VUOTO = 0;   // area ancora da conquistare
 const BORDO = 1;   // linea su cui il giocatore cammina al sicuro
 const PIENO = 2;   // area già conquistata
 const SCIA  = 3;   // linea che il giocatore sta tracciando adesso
+const FUORI = 4;   // fuori dalla forma del livello: non si gioca lì
 
 const COLONNE = 40;
 const RIGHE = 56;
-const OBIETTIVO = 0.75;
-
 const VELOCITA_BORDO_MS = 20; // il valore che hai scelto tu nel passo 1
 const VELOCITA_SCIA_MS = 45;
+const VITE_MAX = 5;
 
-// Se nel telefono è attivo "riduci movimento", niente scosse e meno particelle.
+// Ogni livello è un oggetto con le sue regole. Aggiungere un livello
+// vuol dire aggiungere una riga qui: il resto del codice non cambia.
+// "forma" riceve u e v (da 0 a 1, posizione nel campo) e dice se quel punto fa parte del campo.
+const LIVELLI = [
+  { obiettivo: 0.75, nemici: 1, velNemico: 11, scintille: 1, velScintilla: 70,
+    forma: (u, v) => true },
+  { obiettivo: 0.75, nemici: 1, velNemico: 13, scintille: 2, velScintilla: 66,
+    forma: (u, v) => !((u < 0.3 && v < 0.2) || (u > 0.7 && v > 0.8)) },
+  { obiettivo: 0.78, nemici: 2, velNemico: 12, scintille: 2, velScintilla: 62,
+    forma: (u, v) => (u >= 0.22 && u < 0.78) || (v >= 0.22 && v < 0.78) },
+  { obiettivo: 0.8, nemici: 2, velNemico: 14, scintille: 3, velScintilla: 58,
+    forma: (u, v) => !((u < 0.32 && v > 0.14 && v < 0.34) || (u > 0.68 && v > 0.44 && v < 0.62) || (u < 0.32 && v > 0.74 && v < 0.9)) },
+  { obiettivo: 0.8, nemici: 2, velNemico: 15, scintille: 3, velScintilla: 54,
+    forma: (u, v) => !(u > 0.36 && u < 0.64 && v > 0.42 && v < 0.58) && !((u < 0.15 || u > 0.85) && (v < 0.1 || v > 0.9)) },
+];
+
 const MENO_MOVIMENTO = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-let griglia, giocatore, scia, nemico, scintilla, vite, invulnerabile;
-let stato = "menu";   // "menu", "gioco", "vinto" oppure "perso"
-let grigliaCambiata = true; // ci dice quando ridisegnare lo strato delle celle
-let scossa = 0;             // intensità della scossa dello schermo
-let lampo = [];             // celle appena conquistate, che brillano per un attimo
-let lampoTempo = 0;
+let griglia, giocatore, scia, nemici, scintille, vite, invulnerabile;
+let livello = 0, punti = 0, totaleGiocabile = 1;
+let record = leggiRecord();
+let stato = "menu";   // "menu", "gioco", "vinto", "finito" oppure "perso"
+let grigliaCambiata = true;
+let scossa = 0;
+let lampo = [], lampoTempo = 0;
+let scritte = [];     // testi che volano via, tipo "+1200 ×2"
+let bonusFineLivello = 0;
 
-function nuovaPartita() {
+// Il record lo salviamo nel browser (localStorage), così resta anche chiudendo la pagina.
+// try/catch perché in alcuni casi (navigazione privata) il browser lo vieta.
+function leggiRecord() {
+  try { return Number(localStorage.getItem("fluxline-record")) || 0; } catch (e) { return 0; }
+}
+function salvaRecord() {
+  if (punti <= record) return;
+  record = punti;
+  try { localStorage.setItem("fluxline-record", String(record)); } catch (e) {}
+}
+
+// ---------- 2. COSTRUIRE IL CAMPO DI UN LIVELLO ----------
+function costruisciCampo(L) {
   griglia = [];
+  // Prima segniamo cosa è dentro la forma (VUOTO) e cosa è fuori (FUORI)
   for (let r = 0; r < RIGHE; r++) {
     const riga = [];
     for (let c = 0; c < COLONNE; c++) {
-      const sulPerimetro = r === 0 || r === RIGHE - 1 || c === 0 || c === COLONNE - 1;
-      riga.push(sulPerimetro ? BORDO : VUOTO);
+      const u = (c + 0.5) / COLONNE, v = (r + 0.5) / RIGHE;
+      riga.push(L.forma(u, v) ? VUOTO : FUORI);
     }
     griglia.push(riga);
   }
-  giocatore = { c: Math.floor(COLONNE / 2), r: RIGHE - 1, dx: 0, dy: 0, disegnando: false, partenza: null };
+  // Poi: una cella dentro che tocca il fuori (o il limite della griglia) diventa BORDO
+  for (let r = 0; r < RIGHE; r++) {
+    for (let c = 0; c < COLONNE; c++) {
+      if (griglia[r][c] !== VUOTO) continue;
+      let toccaFuori = false;
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++)
+          if (!dentro(c + dx, r + dy) || griglia[r + dy][c + dx] === FUORI) toccaFuori = true;
+      if (toccaFuori) griglia[r][c] = BORDO;
+    }
+  }
+  totaleGiocabile = 0;
+  for (const riga of griglia) for (const v of riga) if (v === VUOTO) totaleGiocabile++;
+}
+
+// Una cella VUOTO a caso, lontana dai bordi: serve per far nascere nemici e power-up
+function cellaLibera(evitaX = -99, evitaY = -99, distanza = 0) {
+  for (let tentativo = 0; tentativo < 500; tentativo++) {
+    const c = 2 + Math.floor(Math.random() * (COLONNE - 4));
+    const r = 2 + Math.floor(Math.random() * (RIGHE - 4));
+    if (Math.hypot(c - evitaX, r - evitaY) < distanza) continue;
+    let ok = true;
+    for (let dy = -2; dy <= 2; dy++)
+      for (let dx = -2; dx <= 2; dx++)
+        if (cellaIn(c + dx, r + dy) !== VUOTO) ok = false;
+    if (ok) return { c, r };
+  }
+  return null;
+}
+
+function iniziaLivello() {
+  const L = LIVELLI[livello];
+  costruisciCampo(L);
+  const start = bordoPiuVicino(Math.floor(COLONNE / 2), RIGHE - 1);
+  giocatore = { c: start.c, r: start.r, dx: 0, dy: 0, disegnando: false, partenza: null };
   scia = [];
-  nemico = { x: COLONNE / 2, y: RIGHE / 3, vx: 9, vy: 7, raggio: 1.1, angolo: 0, storia: [] };
-  scintilla = { c: Math.floor(COLONNE / 2), r: 0, dx: 1, dy: 0 };
-  vite = 3;
-  invulnerabile = 0;
+  nemici = [];
+  for (let i = 0; i < L.nemici; i++) {
+    const p = cellaLibera(giocatore.c, giocatore.r, 15) || cellaLibera();
+    const a = Math.random() * Math.PI * 2;
+    nemici.push({ x: p.c + 0.5, y: p.r + 0.5, vx: Math.cos(a) * L.velNemico, vy: Math.sin(a) * L.velNemico,
+                  raggio: 1.1, angolo: 0, storia: [], sterzata: 1 + Math.random() });
+  }
+  // Le scintille partono in punti diversi del bordo in alto, in direzioni opposte
+  scintille = [];
+  for (let i = 0; i < L.scintille; i++) {
+    const p = bordoPiuVicino(Math.floor(COLONNE * (i + 1) / (L.scintille + 1)), 0);
+    scintille.push({ c: p.c, r: p.r, dx: i % 2 ? -1 : 1, dy: 0 });
+  }
+  powerups = [];
+  prossimoPowerup = 6;
+  effetti = { gelo: 0, turbo: 0, scudo: false };
+  invulnerabile = 1;
   particelle.length = 0;
   lampo = [];
+  scritte = [];
   grigliaCambiata = true;
   stato = "gioco";
   aggiornaHud();
 }
 
-// ---------- 2. FUNZIONI DI AIUTO SULLA GRIGLIA ----------
+function nuovaPartita() {
+  livello = 0;
+  punti = 0;
+  vite = 3;
+  iniziaLivello();
+}
+
 function dentro(c, r) {
   return c >= 0 && c < COLONNE && r >= 0 && r < RIGHE;
 }
 function cellaIn(c, r) {
-  return dentro(c, r) ? griglia[r][c] : PIENO;
+  return dentro(c, r) ? griglia[r][c] : FUORI;
 }
 function bordoPiuVicino(c, r) {
   const visto = new Set([r * COLONNE + c]);
@@ -162,28 +255,26 @@ function bordoPiuVicino(c, r) {
   return { c, r };
 }
 
-// ---------- 3. CONQUISTARE UN'AREA (flood fill) ----------
+// ---------- 3. CONQUISTARE UN'AREA E FARE PUNTI ----------
 function chiudiArea() {
   for (const p of scia) griglia[p.r][p.c] = BORDO;
   scia = [];
   giocatore.disegnando = false;
 
+  // Flood fill partendo da TUTTI i nemici: resta vuota solo la parte dove c'è almeno un nemico
   const raggiunta = [];
   for (let r = 0; r < RIGHE; r++) raggiunta.push(new Array(COLONNE).fill(false));
-  const pila = [[Math.floor(nemico.x), Math.floor(nemico.y)]];
+  const pila = nemici.map((n) => [Math.floor(n.x), Math.floor(n.y)]);
   while (pila.length) {
     const [c, r] = pila.pop();
     if (!dentro(c, r) || raggiunta[r][c] || griglia[r][c] !== VUOTO) continue;
     raggiunta[r][c] = true;
     pila.push([c + 1, r], [c - 1, r], [c, r + 1], [c, r - 1]);
   }
-
-  const nuove = []; // ci serve per le particelle e il lampo
-  for (let r = 0; r < RIGHE; r++) {
-    for (let c = 0; c < COLONNE; c++) {
+  const nuove = [];
+  for (let r = 0; r < RIGHE; r++)
+    for (let c = 0; c < COLONNE; c++)
       if (griglia[r][c] === VUOTO && !raggiunta[r][c]) { griglia[r][c] = PIENO; nuove.push([c, r]); }
-    }
-  }
 
   const daRiempire = [];
   for (let r = 0; r < RIGHE; r++) {
@@ -199,10 +290,25 @@ function chiudiArea() {
   for (const [c, r] of daRiempire) griglia[r][c] = PIENO;
 
   if (griglia[giocatore.r][giocatore.c] !== BORDO) Object.assign(giocatore, bordoPiuVicino(giocatore.c, giocatore.r));
-  if (griglia[scintilla.r][scintilla.c] !== BORDO) Object.assign(scintilla, bordoPiuVicino(scintilla.c, scintilla.r));
+  for (const s of scintille) if (griglia[s.r][s.c] !== BORDO) Object.assign(s, bordoPiuVicino(s.c, s.r));
 
-  // Effetti: le celle nuove brillano, escono particelle e parte un suono.
-  // Più l'area è grande, più particelle e più note.
+  // PUNTEGGIO: 10 punti a cella, moltiplicati se l'area presa in un colpo è grande.
+  // Così giocare sicuri con tante aree piccole conviene meno che rischiare.
+  const quota = nuove.length / totaleGiocabile;
+  const molt = quota >= 0.2 ? 3 : quota >= 0.1 ? 2 : 1;
+  const guadagno = nuove.length * 10 * molt;
+  punti += guadagno;
+  if (nuove.length > 0) {
+    const [c0, r0] = nuove[Math.floor(nuove.length / 2)];
+    scritte.push({ x: c0 + 0.5, y: r0 + 0.5, testo: "+" + guadagno + (molt > 1 ? "  ×" + molt : ""), vita: 1.4, col: molt > 1 ? colore.enemy : colore.text });
+  }
+
+  // Power-up racchiusi: si attivano
+  for (let i = powerups.length - 1; i >= 0; i--) {
+    const p = powerups[i];
+    if (griglia[p.r][p.c] !== VUOTO) { attivaPowerup(p); powerups.splice(i, 1); }
+  }
+
   lampo = nuove;
   lampoTempo = 1;
   const quante = Math.min(MENO_MOVIMENTO ? 30 : 160, nuove.length);
@@ -213,30 +319,42 @@ function chiudiArea() {
   suono("cattura", nuove.length);
 
   grigliaCambiata = true;
+  if (percentuale() >= LIVELLI[livello].obiettivo) finisciLivello();
   aggiornaHud();
-  if (percentuale() >= OBIETTIVO) {
-    stato = "vinto";
-    suono("vittoria");
-    for (let i = 0; i < (MENO_MOVIMENTO ? 40 : 200); i++) {
-      const cols = [colore.line, colore.player, colore.enemy];
-      emetti(COLONNE / 2, RIGHE / 2, cols[i % 3], 1, 25);
-    }
+}
+
+function finisciLivello() {
+  // Bonus: 500 punti per ogni punto percentuale oltre l'obiettivo, più 1000 per vita rimasta
+  const extra = Math.floor((percentuale() - LIVELLI[livello].obiettivo) * 100);
+  bonusFineLivello = extra * 500 + vite * 1000;
+  punti += bonusFineLivello;
+  salvaRecord();
+  stato = livello === LIVELLI.length - 1 ? "finito" : "vinto";
+  suono("vittoria");
+  for (let i = 0; i < (MENO_MOVIMENTO ? 40 : 200); i++) {
+    const cols = [colore.line, colore.player, colore.enemy];
+    emetti(COLONNE / 2, RIGHE / 2, cols[i % 3], 1, 25);
   }
 }
 
 function percentuale() {
-  let conquistate = 0;
-  for (let r = 1; r < RIGHE - 1; r++)
-    for (let c = 1; c < COLONNE - 1; c++)
-      if (griglia[r][c] !== VUOTO) conquistate++;
-  return conquistate / ((COLONNE - 2) * (RIGHE - 2));
+  let rimaste = 0;
+  for (const riga of griglia) for (const v of riga) if (v === VUOTO) rimaste++;
+  return 1 - rimaste / totaleGiocabile;
 }
 
 // ---------- 4. PERDERE UNA VITA ----------
 function perdiVita() {
   if (invulnerabile > 0 || stato !== "gioco") return;
+  if (effetti.scudo) {
+    // Lo scudo assorbe il colpo al posto tuo
+    effetti.scudo = false;
+    invulnerabile = 1.5;
+    for (let i = 0; i < 30; i++) emetti(giocatore.c + 0.5, giocatore.r + 0.5, colore.power, 1, 10);
+    suono("scudo");
+    return;
+  }
   vite--;
-  // Esplosione nel punto in cui sei stato colpito
   for (let i = 0; i < (MENO_MOVIMENTO ? 15 : 60); i++) emetti(giocatore.c + 0.5, giocatore.r + 0.5, colore.player, 1, 14);
   if (!MENO_MOVIMENTO) scossa = 1;
   suono("colpito");
@@ -253,50 +371,56 @@ function perdiVita() {
   invulnerabile = 1.5;
   grigliaCambiata = true;
   aggiornaHud();
-  if (vite <= 0) { stato = "perso"; suono("fine"); }
+  if (vite <= 0) { stato = "perso"; salvaRecord(); suono("fine"); }
 }
 
 // ---------- 5. MOVIMENTO DEL GIOCATORE ----------
 function passoGiocatore() {
   if (giocatore.dx === 0 && giocatore.dy === 0) return;
-  const nc = giocatore.c + giocatore.dx;
-  const nr = giocatore.r + giocatore.dy;
-  if (!dentro(nc, nr)) { giocatore.dx = giocatore.dy = 0; return; }
-  const cella = griglia[nr][nc];
+  const g = giocatore;
+  const nc = g.c + g.dx, nr = g.r + g.dy;
+  const cella = cellaIn(nc, nr);
 
-  if (!giocatore.disegnando) {
+  if (!g.disegnando) {
     if (cella === BORDO) {
-      giocatore.c = nc; giocatore.r = nr;
+      g.c = nc; g.r = nr;
     } else if (cella === VUOTO) {
-      giocatore.disegnando = true;
-      giocatore.partenza = { c: giocatore.c, r: giocatore.r };
+      g.disegnando = true;
+      g.partenza = { c: g.c, r: g.r };
       griglia[nr][nc] = SCIA;
       scia.push({ c: nc, r: nr });
-      giocatore.c = nc; giocatore.r = nr;
+      g.c = nc; g.r = nr;
       grigliaCambiata = true;
     } else {
-      giocatore.dx = giocatore.dy = 0;
+      // NOVITÀ: davanti non c'è bordo. Se c'è UNA sola svolta possibile lungo il bordo,
+      // la prendiamo da soli: così agli angoli non serve un altro swipe.
+      // Se le svolte sono due (un incrocio), ci fermiamo e scegli tu.
+      const svolte = [[-g.dy, g.dx], [g.dy, -g.dx]].filter(([dx, dy]) => cellaIn(g.c + dx, g.r + dy) === BORDO);
+      if (svolte.length === 1) {
+        [g.dx, g.dy] = svolte[0];
+        g.c += g.dx; g.r += g.dy;
+      } else {
+        g.dx = g.dy = 0;
+      }
     }
   } else {
     if (cella === VUOTO) {
       griglia[nr][nc] = SCIA;
       scia.push({ c: nc, r: nr });
-      giocatore.c = nc; giocatore.r = nr;
+      g.c = nc; g.r = nr;
       grigliaCambiata = true;
       suono("passo", scia.length);
     } else if (cella === BORDO) {
-      giocatore.c = nc; giocatore.r = nr;
+      g.c = nc; g.r = nr;
       chiudiArea();
     } else {
-      giocatore.dx = giocatore.dy = 0;
+      g.dx = g.dy = 0;
     }
   }
 }
 
-// ---------- 6. LA SCINTILLA ----------
-const VELOCITA_SCINTILLA_MS = 70;
-function passoScintilla() {
-  const s = scintilla;
+// ---------- 6. LE SCINTILLE ----------
+function passoScintilla(s) {
   const opzioni = [[s.dx, s.dy], [-s.dy, s.dx], [s.dy, -s.dx], [-s.dx, -s.dy]];
   for (const [dx, dy] of opzioni) {
     if (cellaIn(s.c + dx, s.r + dy) === BORDO) {
@@ -306,28 +430,63 @@ function passoScintilla() {
   }
 }
 
-// ---------- 7. IL NEMICO ----------
+// ---------- 6b. I POWER-UP ----------
+// Compaiono ogni tanto in mezzo al campo. Per prenderli devi RACCHIUDERLI
+// in un'area conquistata: è un motivo in più per rischiare.
+const TIPI_POWERUP = {
+  gelo:  { lettera: "G", nome: "Gelo",  durata: 4 },  // nemici e scintille fermi
+  turbo: { lettera: "T", nome: "Turbo", durata: 6 },  // disegni più veloce
+  scudo: { lettera: "S", nome: "Scudo", durata: 0 },  // assorbe un colpo
+};
+let powerups = [], prossimoPowerup = 6, effetti = { gelo: 0, turbo: 0, scudo: false };
+
+function aggiornaPowerup(dt) {
+  prossimoPowerup -= dt;
+  if (prossimoPowerup <= 0 && powerups.length < 2) {
+    const p = cellaLibera(giocatore.c, giocatore.r, 6);
+    if (p) {
+      const tipi = Object.keys(TIPI_POWERUP);
+      powerups.push({ c: p.c, r: p.r, tipo: tipi[Math.floor(Math.random() * tipi.length)], vita: 12 });
+    }
+    prossimoPowerup = 8 + Math.random() * 6;
+  }
+  for (let i = powerups.length - 1; i >= 0; i--) {
+    powerups[i].vita -= dt;
+    if (powerups[i].vita <= 0) powerups.splice(i, 1); // se non lo prendi in tempo, sparisce
+  }
+  if (effetti.gelo > 0) effetti.gelo -= dt;
+  if (effetti.turbo > 0) effetti.turbo -= dt;
+}
+
+function attivaPowerup(p) {
+  const t = TIPI_POWERUP[p.tipo];
+  if (p.tipo === "gelo") effetti.gelo = t.durata;
+  if (p.tipo === "turbo") effetti.turbo = t.durata;
+  if (p.tipo === "scudo") effetti.scudo = true;
+  scritte.push({ x: p.c + 0.5, y: p.r - 1, testo: t.nome + "!", vita: 1.6, col: colore.power });
+  for (let i = 0; i < 40; i++) emetti(p.c + 0.5, p.r + 0.5, colore.power, 1, 12);
+  suono("powerup");
+}
+
+// ---------- 7. I NEMICI ----------
 function muro(x, y) {
   const v = cellaIn(Math.floor(x), Math.floor(y));
-  return v === BORDO || v === PIENO;
+  return v === BORDO || v === PIENO || v === FUORI;
 }
-let prossimaSterzata = 1;
-function aggiornaNemico(dt) {
-  const n = nemico;
-  prossimaSterzata -= dt;
-  if (prossimaSterzata <= 0) {
+function aggiornaNemico(n, dt) {
+  n.sterzata -= dt;
+  if (n.sterzata <= 0) {
     const angolo = Math.random() * Math.PI * 2;
     const vel = Math.hypot(n.vx, n.vy);
     n.vx = Math.cos(angolo) * vel;
     n.vy = Math.sin(angolo) * vel;
-    prossimaSterzata = 1 + Math.random() * 2;
+    n.sterzata = 1 + Math.random() * 2;
   }
   const nx = n.x + n.vx * dt;
   if (muro(nx + Math.sign(n.vx) * n.raggio, n.y)) n.vx = -n.vx; else n.x = nx;
   const ny = n.y + n.vy * dt;
   if (muro(n.x, ny + Math.sign(n.vy) * n.raggio)) n.vy = -n.vy; else n.y = ny;
 
-  // Per l'effetto "scia luminosa" ricordiamo le ultime posizioni
   n.angolo += dt * 4;
   n.storia.unshift({ x: n.x, y: n.y });
   if (n.storia.length > 10) n.storia.pop();
@@ -339,28 +498,26 @@ function aggiornaNemico(dt) {
 
 // ---------- 8. COLLISIONI ----------
 function controllaCollisioni() {
-  const ds = Math.abs(scintilla.c - giocatore.c) + Math.abs(scintilla.r - giocatore.r);
-  if (ds <= 1) perdiVita();
+  for (const s of scintille) {
+    if (Math.abs(s.c - giocatore.c) + Math.abs(s.r - giocatore.r) <= 1) perdiVita();
+  }
   if (giocatore.disegnando) {
-    const dn = Math.hypot(nemico.x - (giocatore.c + 0.5), nemico.y - (giocatore.r + 0.5));
-    if (dn < nemico.raggio + 0.5) perdiVita();
+    for (const n of nemici) {
+      if (Math.hypot(n.x - (giocatore.c + 0.5), n.y - (giocatore.r + 0.5)) < n.raggio + 0.5) perdiVita();
+    }
   }
 }
 
 // ---------- 9. IL DISEGNO A STRATI ----------
-// Il bagliore (shadowBlur) è bello ma costa caro: farlo su ogni cella, 60 volte
-// al secondo, rallenterebbe il telefono. Il trucco: disegniamo le celle su un
-// canvas nascosto (uno "strato") SOLO quando la griglia cambia. Poi a ogni
-// fotogramma copiamo lo strato sullo schermo con UN SOLO bagliore.
 const canvas = document.getElementById("gioco");
 const ctx = canvas.getContext("2d");
-const strato = document.createElement("canvas"); // non è nella pagina, sta solo in memoria
+const strato = document.createElement("canvas");
 const sctx = strato.getContext("2d");
 let cella = 10, dpr = 1;
 const colore = {};
 function leggiColori() {
   const s = getComputedStyle(document.documentElement);
-  for (const nome of ["panel", "grid", "fill", "line", "player", "enemy", "spark", "text"]) {
+  for (const nome of ["bg", "panel", "grid", "fill", "line", "player", "enemy", "spark", "power", "ice", "text"]) {
     colore[nome] = s.getPropertyValue("--" + nome).trim();
   }
 }
@@ -368,7 +525,7 @@ leggiColori();
 
 function ridimensiona() {
   const spazioL = window.innerWidth - 32;
-  const spazioA = window.innerHeight - 180;
+  const spazioA = window.innerHeight - 190;
   cella = Math.max(4, Math.floor(Math.min(spazioL / COLONNE, spazioA / RIGHE)));
   dpr = window.devicePixelRatio || 1;
   for (const cv of [canvas, strato]) {
@@ -384,19 +541,16 @@ function ridimensiona() {
 window.addEventListener("resize", ridimensiona);
 ridimensiona();
 
-// Ridisegna lo strato: solo le linee luminose (bordo e scia).
 function disegnaStrato() {
   sctx.clearRect(0, 0, COLONNE * cella, RIGHE * cella);
+  const m = cella * 0.2;
   for (let r = 0; r < RIGHE; r++) {
     for (let c = 0; c < COLONNE; c++) {
       const v = griglia[r][c];
       if (v === BORDO) sctx.fillStyle = colore.line;
       else if (v === SCIA) sctx.fillStyle = colore.player;
       else continue;
-      // Le linee sono un po' più sottili della cella: così sembrano tubi al neon
-      const m = cella * 0.2;
       sctx.fillRect(c * cella + m, r * cella + m, cella - 2 * m, cella - 2 * m);
-      // Uniamo la cella con le vicine a destra e in basso dello stesso tipo
       if (cellaIn(c + 1, r) === v) sctx.fillRect(c * cella + cella - m, r * cella + m, 2 * m, cella - 2 * m);
       if (cellaIn(c, r + 1) === v) sctx.fillRect(c * cella + m, r * cella + cella - m, cella - 2 * m, 2 * m);
     }
@@ -416,10 +570,8 @@ function cerchio(x, y, raggio, col, bagliore = 14) {
 function disegna(tempo) {
   const L = COLONNE * cella, A = RIGHE * cella;
   ctx.save();
-  // Scossa: spostiamo tutto il disegno di qualche pixel a caso
   if (scossa > 0) ctx.translate((Math.random() - 0.5) * scossa * 10, (Math.random() - 0.5) * scossa * 10);
 
-  // Sfondo con una griglia sottile, stile anni 80
   ctx.fillStyle = colore.panel;
   ctx.fillRect(0, 0, L, A);
   ctx.strokeStyle = colore.grid;
@@ -429,100 +581,169 @@ function disegna(tempo) {
   for (let r = 0; r <= RIGHE; r += 4) { ctx.moveTo(0, r * cella + 0.5); ctx.lineTo(L, r * cella + 0.5); }
   ctx.stroke();
 
-  {
-    // Area conquistata: riempita senza bagliore (sono tante celle)
-    ctx.fillStyle = colore.fill;
-    for (let r = 0; r < RIGHE; r++)
-      for (let c = 0; c < COLONNE; c++)
-        if (griglia[r][c] === PIENO) ctx.fillRect(c * cella, r * cella, cella, cella);
-
-    // Le celle appena conquistate brillano e poi si spengono
-    if (lampoTempo > 0) {
-      ctx.globalAlpha = lampoTempo * 0.6;
-      ctx.fillStyle = colore.line;
-      for (const [c, r] of lampo) ctx.fillRect(c * cella, r * cella, cella, cella);
-      ctx.globalAlpha = 1;
+  // Area conquistata e zone fuori dalla forma
+  for (let r = 0; r < RIGHE; r++) {
+    for (let c = 0; c < COLONNE; c++) {
+      const v = griglia[r][c];
+      if (v === PIENO) ctx.fillStyle = colore.fill;
+      else if (v === FUORI) ctx.fillStyle = colore.bg;
+      else continue;
+      ctx.fillRect(c * cella, r * cella, cella, cella);
     }
+  }
 
-    // Lo strato delle linee, copiato con un solo bagliore
-    if (grigliaCambiata) { disegnaStrato(); grigliaCambiata = false; }
-    ctx.shadowColor = colore.line;
-    ctx.shadowBlur = 12;
-    ctx.drawImage(strato, 0, 0, L, A);
+  if (lampoTempo > 0) {
+    ctx.globalAlpha = lampoTempo * 0.6;
+    ctx.fillStyle = colore.line;
+    for (const [c, r] of lampo) ctx.fillRect(c * cella, r * cella, cella, cella);
+    ctx.globalAlpha = 1;
+  }
+
+  if (grigliaCambiata) { disegnaStrato(); grigliaCambiata = false; }
+  ctx.shadowColor = colore.line;
+  ctx.shadowBlur = 12;
+  ctx.drawImage(strato, 0, 0, L, A);
+  ctx.shadowBlur = 0;
+
+  // Power-up: rombi verdi che pulsano, e lampeggiano quando stanno per sparire
+  for (const p of powerups) {
+    if (p.vita < 3 && Math.floor(p.vita * 6) % 2 === 0) continue;
+    const s = (1.2 + Math.sin(tempo / 200) * 0.15) * cella;
+    const x = (p.c + 0.5) * cella, y = (p.r + 0.5) * cella;
+    ctx.fillStyle = colore.power;
+    ctx.shadowColor = colore.power;
+    ctx.shadowBlur = 16;
+    ctx.beginPath();
+    ctx.moveTo(x, y - s); ctx.lineTo(x + s, y); ctx.lineTo(x, y + s); ctx.lineTo(x - s, y);
+    ctx.closePath();
+    ctx.fill();
     ctx.shadowBlur = 0;
+    ctx.fillStyle = colore.bg;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = `700 ${cella * 1.1}px "Space Grotesk", system-ui, sans-serif`;
+    ctx.fillText(TIPI_POWERUP[p.tipo].lettera, x, y + 1);
+  }
+  ctx.textBaseline = "alphabetic";
 
-    // Nemico: una scia di cerchi che sbiadiscono, poi una stella che ruota
-    nemico.storia.forEach((p, i) => {
-      ctx.globalAlpha = 0.25 * (1 - i / nemico.storia.length);
-      cerchio(p.x, p.y, nemico.raggio * (1 - i / 14), colore.enemy, 0);
+  const coloreNemico = effetti.gelo > 0 ? colore.ice : colore.enemy;
+  const coloreScintilla = effetti.gelo > 0 ? colore.ice : colore.spark;
+  for (const n of nemici) {
+    n.storia.forEach((p, i) => {
+      ctx.globalAlpha = 0.25 * (1 - i / n.storia.length);
+      cerchio(p.x, p.y, n.raggio * (1 - i / 14), coloreNemico, 0);
     });
     ctx.globalAlpha = 1;
     ctx.save();
-    ctx.translate(nemico.x * cella, nemico.y * cella);
-    ctx.rotate(nemico.angolo);
-    ctx.fillStyle = colore.enemy;
-    ctx.shadowColor = colore.enemy;
+    ctx.translate(n.x * cella, n.y * cella);
+    ctx.rotate(n.angolo);
+    ctx.fillStyle = coloreNemico;
+    ctx.shadowColor = coloreNemico;
     ctx.shadowBlur = 18;
     ctx.beginPath();
-    for (let i = 0; i < 10; i++) { // stella a 5 punte: 10 vertici, alternando raggio lungo e corto
-      const rag = (i % 2 === 0 ? 1.3 : 0.6) * nemico.raggio * cella;
+    for (let i = 0; i < 10; i++) {
+      const rag = (i % 2 === 0 ? 1.3 : 0.6) * n.raggio * cella;
       const a = (i / 10) * Math.PI * 2;
       ctx.lineTo(Math.cos(a) * rag, Math.sin(a) * rag);
     }
     ctx.closePath();
     ctx.fill();
     ctx.restore();
+  }
 
-    // Scintilla: tremola e lancia piccole scintille
-    cerchio(scintilla.c + 0.5, scintilla.r + 0.5, 0.5 + Math.random() * 0.3, colore.spark, 16);
-    if (Math.random() < 0.5) emetti(scintilla.c + 0.5, scintilla.r + 0.5, colore.spark, 0.4, 4);
+  for (const s of scintille) {
+    cerchio(s.c + 0.5, s.r + 0.5, 0.5 + Math.random() * 0.3, coloreScintilla, 16);
+    if (effetti.gelo <= 0 && Math.random() < 0.4) emetti(s.c + 0.5, s.r + 0.5, colore.spark, 0.4, 4);
+  }
 
-    // Giocatore: pulsa leggermente, e lampeggia quando è invulnerabile
-    if (invulnerabile <= 0 || Math.floor(invulnerabile * 8) % 2 === 0) {
-      const pulsa = 0.8 + Math.sin(tempo / 150) * 0.08;
-      cerchio(giocatore.c + 0.5, giocatore.r + 0.5, pulsa, colore.player, 18);
-      cerchio(giocatore.c + 0.5, giocatore.r + 0.5, pulsa * 0.4, "#ffffff", 0);
+  if (invulnerabile <= 0 || Math.floor(invulnerabile * 8) % 2 === 0) {
+    const pulsa = 0.8 + Math.sin(tempo / 150) * 0.08;
+    if (effetti.scudo) { // anello verde attorno al giocatore
+      ctx.strokeStyle = colore.power;
+      ctx.shadowColor = colore.power;
+      ctx.shadowBlur = 12;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc((giocatore.c + 0.5) * cella, (giocatore.r + 0.5) * cella, cella * 1.6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
     }
+    cerchio(giocatore.c + 0.5, giocatore.r + 0.5, pulsa, colore.player, 18);
+    cerchio(giocatore.c + 0.5, giocatore.r + 0.5, pulsa * 0.4, "#ffffff", 0);
   }
 
   disegnaParticelle();
+
+  // Scritte che salgono e svaniscono
+  ctx.textAlign = "center";
+  ctx.font = `700 ${cella * 1.5}px "Space Grotesk", system-ui, sans-serif`;
+  for (const s of scritte) {
+    ctx.globalAlpha = Math.min(1, s.vita);
+    ctx.fillStyle = s.col;
+    ctx.shadowColor = s.col;
+    ctx.shadowBlur = 8;
+    ctx.fillText(s.testo, s.x * cella, s.y * cella);
+  }
+  ctx.globalAlpha = 1;
+  ctx.shadowBlur = 0;
+
+  // Effetti attivi, in alto a sinistra
+  const attivi = [];
+  if (effetti.gelo > 0) attivi.push("Gelo " + Math.ceil(effetti.gelo));
+  if (effetti.turbo > 0) attivi.push("Turbo " + Math.ceil(effetti.turbo));
+  if (effetti.scudo) attivi.push("Scudo");
+  if (attivi.length && stato === "gioco") {
+    ctx.textAlign = "left";
+    ctx.fillStyle = colore.power;
+    ctx.font = `700 ${cella * 1.2}px "Space Grotesk", system-ui, sans-serif`;
+    ctx.fillText(attivi.join("  "), cella * 1.5, cella * 2.6);
+  }
   ctx.restore();
 
-  // Schermate di testo: iniziale, vittoria, game over
-  if (stato !== "gioco") {
-    ctx.fillStyle = "rgba(7, 6, 15, 0.7)";
-    ctx.fillRect(0, 0, L, A);
-    ctx.textAlign = "center";
-    const titoli = { menu: "FLUXLINE", vinto: "Livello completato!", perso: "Game over" };
-    const righe2 = {
-      menu: "Tocca per iniziare",
-      vinto: "Hai conquistato il " + Math.floor(percentuale() * 100) + "%. Tocca per rigiocare",
-      perso: "Sei arrivato al " + Math.floor(percentuale() * 100) + "%. Tocca per riprovare",
-    };
-    const col = stato === "perso" ? colore.player : colore.line;
-    ctx.fillStyle = "#ffffff";
-    ctx.shadowColor = col;
-    ctx.shadowBlur = 20;
-    ctx.font = `${stato === "menu" ? 400 : 700} ${cella * (stato === "menu" ? 3.2 : 2.6)}px ${stato === "menu" ? '"Monoton",' : ""} "Space Grotesk", system-ui, sans-serif`;
-    ctx.fillText(titoli[stato], L / 2, A / 2);
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = colore.text;
-    ctx.font = `500 ${cella * 1.3}px "Space Grotesk", system-ui, sans-serif`;
-    // Il testo "tocca" lampeggia piano
-    ctx.globalAlpha = 0.75 + Math.sin(tempo / 300) * 0.25;
-    ctx.fillText(righe2[stato], L / 2, A / 2 + cella * 3.5);
-    ctx.globalAlpha = 1;
-  }
+  if (stato !== "gioco") disegnaSchermata(tempo, L, A);
+}
+
+function disegnaSchermata(tempo, L, A) {
+  ctx.fillStyle = "rgba(7, 6, 15, 0.72)";
+  ctx.fillRect(0, 0, L, A);
+  ctx.textAlign = "center";
+  const titoli = {
+    menu: "FLUXLINE",
+    vinto: "Livello " + (livello + 1) + " completato!",
+    finito: "Hai finito Fluxline!",
+    perso: "Game over",
+  };
+  const righe = {
+    menu: ["Record: " + record, "Tocca per iniziare"],
+    vinto: ["Bonus +" + bonusFineLivello + "   Punti " + punti, "Tocca per il livello " + (livello + 2)],
+    finito: ["Punti " + punti + "   Record " + record, "Tocca per ricominciare"],
+    perso: ["Punti " + punti + "   Record " + record, "Tocca per riprovare"],
+  };
+  const col = stato === "perso" ? colore.player : colore.line;
+  ctx.fillStyle = "#ffffff";
+  ctx.shadowColor = col;
+  ctx.shadowBlur = 20;
+  const grande = stato === "menu";
+  ctx.font = `${grande ? 400 : 700} ${cella * (grande ? 3.2 : 2.2)}px ${grande ? '"Monoton",' : ""} "Space Grotesk", system-ui, sans-serif`;
+  ctx.fillText(titoli[stato], L / 2, A / 2 - cella);
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = colore.text;
+  ctx.font = `500 ${cella * 1.3}px "Space Grotesk", system-ui, sans-serif`;
+  ctx.fillText(righe[stato][0], L / 2, A / 2 + cella * 2.2);
+  ctx.globalAlpha = 0.75 + Math.sin(tempo / 300) * 0.25;
+  ctx.fillText(righe[stato][1], L / 2, A / 2 + cella * 4.6);
+  ctx.globalAlpha = 1;
 }
 
 function aggiornaHud() {
+  document.getElementById("livello").textContent = livello + 1;
   document.getElementById("percentuale").textContent = Math.floor(percentuale() * 100) + "%";
-  document.getElementById("vite").textContent = "●".repeat(Math.max(0, vite)) + "○".repeat(Math.max(0, 3 - vite));
+  document.getElementById("obiettivo").textContent = Math.round(LIVELLI[livello].obiettivo * 100) + "%";
+  document.getElementById("punti").textContent = punti;
+  document.getElementById("vite").textContent = "●".repeat(Math.max(0, vite));
 }
 
 // ---------- 10. LE PARTICELLE ----------
-// Una particella è un puntino con posizione, velocità e "vita".
-// A ogni fotogramma si muove, rallenta e la vita cala: quando arriva a zero sparisce.
 const particelle = [];
 function emetti(x, y, col, vita, forza) {
   const angolo = Math.random() * Math.PI * 2;
@@ -534,14 +755,18 @@ function aggiornaParticelle(dt) {
     const p = particelle[i];
     p.x += p.vx * dt;
     p.y += p.vy * dt;
-    p.vx *= 0.96; // attrito: rallentano piano piano
+    p.vx *= 0.96;
     p.vy *= 0.96;
     p.vita -= dt;
     if (p.vita <= 0) particelle.splice(i, 1);
   }
+  for (let i = scritte.length - 1; i >= 0; i--) {
+    scritte[i].y -= dt * 2; // le scritte salgono piano
+    scritte[i].vita -= dt;
+    if (scritte[i].vita <= 0) scritte.splice(i, 1);
+  }
 }
 function disegnaParticelle() {
-  // "lighter" somma i colori: dove le particelle si sovrappongono la luce diventa più intensa
   ctx.globalCompositeOperation = "lighter";
   for (const p of particelle) {
     ctx.globalAlpha = p.vita / p.max;
@@ -554,10 +779,6 @@ function disegnaParticelle() {
 }
 
 // ---------- 11. I SUONI ----------
-// Niente file audio: usiamo la Web Audio API, che crea il suono con un
-// "oscillatore", come i sintetizzatori degli anni 80.
-// I browser permettono l'audio solo dopo che l'utente ha toccato la pagina,
-// per questo l'AudioContext lo creiamo al primo tocco.
 let audio = null;
 let audioAttivo = true;
 function preparaAudio() {
@@ -566,7 +787,6 @@ function preparaAudio() {
   }
   if (audio && audio.state === "suspended") audio.resume();
 }
-// Suona una nota: frequenza in Hz, quando (secondi da adesso), durata, forma d'onda
 function nota(freq, quando, durata, forma = "square", volume = 0.08, freqFinale = null) {
   if (!audio || !audioAttivo) return;
   const t = audio.currentTime + quando;
@@ -576,7 +796,7 @@ function nota(freq, quando, durata, forma = "square", volume = 0.08, freqFinale 
   osc.frequency.setValueAtTime(freq, t);
   if (freqFinale) osc.frequency.exponentialRampToValueAtTime(freqFinale, t + durata);
   vol.gain.setValueAtTime(volume, t);
-  vol.gain.exponentialRampToValueAtTime(0.0001, t + durata); // sfuma fino al silenzio
+  vol.gain.exponentialRampToValueAtTime(0.0001, t + durata);
   osc.connect(vol).connect(audio.destination);
   osc.start(t);
   osc.stop(t + durata);
@@ -584,7 +804,6 @@ function nota(freq, quando, durata, forma = "square", volume = 0.08, freqFinale 
 function suono(tipo, quanto = 0) {
   if (tipo === "passo" && quanto % 3 === 0) nota(220 + Math.min(quanto, 60) * 6, 0, 0.04, "triangle", 0.03);
   if (tipo === "cattura") {
-    // Arpeggio: più grande l'area, più note in salita
     const scala = [523, 659, 784, 1047, 1319, 1568];
     const n = Math.min(scala.length, 2 + Math.floor(quanto / 80));
     for (let i = 0; i < n; i++) nota(scala[i], i * 0.06, 0.15, "square", 0.06);
@@ -593,6 +812,8 @@ function suono(tipo, quanto = 0) {
   if (tipo === "fine") { nota(392, 0, 0.25, "square"); nota(311, 0.25, 0.25, "square"); nota(196, 0.5, 0.6, "square"); }
   if (tipo === "vittoria") [523, 659, 784, 1047, 784, 1047].forEach((f, i) => nota(f, i * 0.1, 0.18, "square", 0.07));
   if (tipo === "inizio") { nota(262, 0, 0.1); nota(523, 0.1, 0.15); }
+  if (tipo === "powerup") [880, 1175, 1760].forEach((f, i) => nota(f, i * 0.05, 0.12, "triangle", 0.08));
+  if (tipo === "scudo") nota(600, 0, 0.3, "triangle", 0.1, 1200);
 }
 const bottoneAudio = document.getElementById("audio");
 bottoneAudio.addEventListener("click", () => {
@@ -606,15 +827,17 @@ function cambiaDirezione(dx, dy) {
   giocatore.dx = dx;
   giocatore.dy = dy;
 }
-function inizia() {
+// Un tocco quando il gioco è fermo fa la cosa giusta a seconda della schermata
+function avanti() {
   preparaAudio();
-  nuovaPartita();
+  if (stato === "vinto") { livello++; iniziaLivello(); }
+  else nuovaPartita();
   suono("inizio");
 }
 
 window.addEventListener("keydown", (e) => {
   preparaAudio();
-  if (stato !== "gioco" && (e.key === " " || e.key === "Enter")) { inizia(); return; }
+  if (stato !== "gioco" && (e.key === " " || e.key === "Enter")) { avanti(); return; }
   if (e.key === "ArrowUp") cambiaDirezione(0, -1);
   if (e.key === "ArrowDown") cambiaDirezione(0, 1);
   if (e.key === "ArrowLeft") cambiaDirezione(-1, 0);
@@ -643,7 +866,7 @@ canvas.addEventListener("pointermove", (e) => {
 canvas.addEventListener("pointerup", () => {
   ditoGiu = false;
   if (haSwipato) return;
-  if (stato !== "gioco") inizia();
+  if (stato !== "gioco") avanti();
   else cambiaDirezione(0, 0);
 });
 
@@ -654,11 +877,16 @@ function loop(tempo) {
   tempoPrecedente = tempo;
 
   if (stato === "gioco") {
-    const intervallo = giocatore.disegnando ? VELOCITA_SCIA_MS : VELOCITA_BORDO_MS;
+    const L = LIVELLI[livello];
+    let intervallo = giocatore.disegnando ? VELOCITA_SCIA_MS : VELOCITA_BORDO_MS;
+    if (giocatore.disegnando && effetti.turbo > 0) intervallo = 25;
     if (tempo - ultimoGiocatore >= intervallo) { passoGiocatore(); ultimoGiocatore = tempo; }
-    if (tempo - ultimaScintilla >= VELOCITA_SCINTILLA_MS) { passoScintilla(); ultimaScintilla = tempo; }
-    aggiornaNemico(dt);
-    controllaCollisioni();
+    if (effetti.gelo <= 0) {
+      if (tempo - ultimaScintilla >= L.velScintilla) { scintille.forEach(passoScintilla); ultimaScintilla = tempo; }
+      for (const n of nemici) aggiornaNemico(n, dt);
+    }
+    if (stato === "gioco") controllaCollisioni();
+    aggiornaPowerup(dt);
     if (invulnerabile > 0) invulnerabile -= dt;
   }
   if (scossa > 0) scossa = Math.max(0, scossa - dt * 3);
@@ -668,7 +896,7 @@ function loop(tempo) {
   requestAnimationFrame(loop);
 }
 
-// Prepariamo una partita "finta" per lo sfondo del menu, poi mostriamo il menu.
+// Una partita "finta" fa da sfondo al menu
 nuovaPartita();
 stato = "menu";
 requestAnimationFrame(loop);
