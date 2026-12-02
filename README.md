@@ -1,7 +1,6 @@
-# Neon Capture
+# Fluxline
 
 Gioco di conquista territorio in stile neon, scritto in HTML5 + JavaScript e pensato per il telefono.
-Nome provvisorio.
 
 ## Come provarlo
 
