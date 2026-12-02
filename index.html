@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Neon Capture</title>
+<style>
+  /* Layout: una sola schermata, campo di gioco al centro, istruzioni sotto.
+     Stile scuro scelto di proposito (gioco arcade neon), quindi un solo tema. */
+  :root {
+    --bg: #07060f;        /* sfondo quasi nero, leggermente viola */
+    --panel: #110f22;     /* sfondo del campo */
+    --line: #2de2e6;      /* ciano neon: il bordo */
+    --player: #ff3cac;    /* magenta neon: il giocatore */
+    --text: #c9c6e8;      /* testo */
+    --muted: #7a76a3;     /* testo secondario */
+    --font: "Space Grotesk", system-ui, sans-serif;
+    color-scheme: dark;
+  }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding-block: 12px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    box-sizing: border-box;
+    overflow: hidden;
+  }
+  h1 { font-size: 1.1rem; letter-spacing: 0.2em; text-transform: uppercase; margin: 0; color: var(--line); text-shadow: 0 0 8px var(--line); }
+  canvas {
+    /* touch-action: none impedisce al browser di scorrere la pagina quando fai uno swipe sul gioco */
+    touch-action: none;
+    max-width: 100%;
+    flex: none;
+    border-radius: 6px;
+  }
+  p { margin: 0; font-size: 0.85rem; color: var(--muted); text-align: center; max-width: 36ch; }
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&display=swap">
+</head>
+<body>
+
+<h1>Neon Capture</h1>
+<canvas id="gioco"></canvas>
+<p>Fai uno swipe (o usa le frecce sulla tastiera) per muovere il puntino lungo il bordo.</p>
+
+<script>
+// =====================================================================
+// PASSO 1: un puntino che si muove lungo il bordo del campo.
+// Leggi i commenti dall'alto in basso: spiegano cosa fa ogni pezzo.
+// =====================================================================
+
+// ---------- 1. IL CAMPO COME GRIGLIA ----------
+// Il campo è una griglia di celle, come un foglio a quadretti.
+// Ogni cella contiene un numero che dice "cosa c'è lì":
+const VUOTO = 0;   // area ancora da conquistare
+const BORDO = 1;   // linea su cui il giocatore può camminare
+
+const COLONNE = 40;  // celle in orizzontale
+const RIGHE = 56;    // celle in verticale (più alto che largo: pensato per il telefono)
+
+// Creiamo la griglia: un array di righe, ognuna è un array di celle.
+const griglia = [];
+for (let r = 0; r < RIGHE; r++) {
+  const riga = [];
+  for (let c = 0; c < COLONNE; c++) {
+    // Le celle sul perimetro sono BORDO, tutte le altre sono VUOTO.
+    const sulPerimetro = r === 0 || r === RIGHE - 1 || c === 0 || c === COLONNE - 1;
+    riga.push(sulPerimetro ? BORDO : VUOTO);
+  }
+  griglia.push(riga);
+}
+
+// ---------- 2. IL GIOCATORE ----------
+// Il giocatore sta in una cella (colonna, riga) e ha una direzione.
+// dx e dy dicono di quanto si sposta a ogni passo: -1, 0 oppure 1.
+const giocatore = {
+  c: Math.floor(COLONNE / 2), // parte a metà del bordo in basso
+  r: RIGHE - 1,
+  dx: 0,
+  dy: 0,
+};
+
+// Ogni quanti millisecondi il giocatore avanza di una cella.
+// Più è basso, più è veloce. Prova a cambiarlo!
+const VELOCITA_MS = 55;
+
+// ---------- 3. IL DISEGNO ----------
+const canvas = document.getElementById("gioco");
+const ctx = canvas.getContext("2d"); // il "pennello" con cui disegniamo
+let cella = 10; // grandezza di una cella in pixel, la calcoliamo sotto
+
+// Adatta il canvas alla dimensione dello schermo mantenendo le proporzioni della griglia.
+function ridimensiona() {
+  const spazioL = window.innerWidth - 32;
+  const spazioA = window.innerHeight - 120;
+  cella = Math.max(4, Math.floor(Math.min(spazioL / COLONNE, spazioA / RIGHE)));
+  // devicePixelRatio rende il disegno nitido sugli schermi ad alta risoluzione (es. iPhone)
+  const dpr = window.devicePixelRatio || 1;
+  canvas.style.width = COLONNE * cella + "px";
+  canvas.style.height = RIGHE * cella + "px";
+  canvas.width = COLONNE * cella * dpr;
+  canvas.height = RIGHE * cella * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener("resize", ridimensiona);
+ridimensiona();
+
+function disegna() {
+  const stile = getComputedStyle(document.documentElement);
+
+  // Sfondo del campo
+  ctx.fillStyle = stile.getPropertyValue("--panel");
+  ctx.fillRect(0, 0, COLONNE * cella, RIGHE * cella);
+
+  // Le celle di bordo, con un leggero bagliore (shadowBlur)
+  ctx.fillStyle = stile.getPropertyValue("--line");
+  ctx.shadowColor = stile.getPropertyValue("--line");
+  ctx.shadowBlur = 6;
+  for (let r = 0; r < RIGHE; r++) {
+    for (let c = 0; c < COLONNE; c++) {
+      if (griglia[r][c] === BORDO) {
+        ctx.fillRect(c * cella, r * cella, cella, cella);
+      }
+    }
+  }
+
+  // Il giocatore: un cerchio un po' più grande di una cella
+  ctx.fillStyle = stile.getPropertyValue("--player");
+  ctx.shadowColor = stile.getPropertyValue("--player");
+  ctx.shadowBlur = 14;
+  ctx.beginPath();
+  ctx.arc((giocatore.c + 0.5) * cella, (giocatore.r + 0.5) * cella, cella * 0.9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+}
+
+// ---------- 4. LA LOGICA DI MOVIMENTO ----------
+function aggiorna() {
+  const nuovaC = giocatore.c + giocatore.dx;
+  const nuovaR = giocatore.r + giocatore.dy;
+
+  // Fuori dalla griglia? Allora non ci muoviamo.
+  if (nuovaC < 0 || nuovaC >= COLONNE || nuovaR < 0 || nuovaR >= RIGHE) return;
+
+  // Per ora il giocatore può camminare SOLO sul bordo.
+  // Nel passo 2 potrà entrare nel VUOTO e tracciare una linea.
+  if (griglia[nuovaR][nuovaC] === BORDO) {
+    giocatore.c = nuovaC;
+    giocatore.r = nuovaR;
+  }
+}
+
+// ---------- 5. GLI INPUT: TASTIERA E SWIPE ----------
+function cambiaDirezione(dx, dy) {
+  giocatore.dx = dx;
+  giocatore.dy = dy;
+}
+
+// Tastiera (utile per provare dal computer)
+window.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowUp") cambiaDirezione(0, -1);
+  if (e.key === "ArrowDown") cambiaDirezione(0, 1);
+  if (e.key === "ArrowLeft") cambiaDirezione(-1, 0);
+  if (e.key === "ArrowRight") cambiaDirezione(1, 0);
+  if (e.key === " ") cambiaDirezione(0, 0); // spazio = fermati
+});
+
+// Swipe: ricordiamo dove il dito tocca lo schermo e dove lo lascia.
+// La differenza ci dice la direzione.
+let inizioX = 0, inizioY = 0;
+canvas.addEventListener("pointerdown", (e) => {
+  inizioX = e.clientX;
+  inizioY = e.clientY;
+});
+canvas.addEventListener("pointerup", (e) => {
+  const diffX = e.clientX - inizioX;
+  const diffY = e.clientY - inizioY;
+  const SOGLIA = 20; // pixel minimi per considerarlo uno swipe e non un tocco
+
+  if (Math.abs(diffX) < SOGLIA && Math.abs(diffY) < SOGLIA) {
+    cambiaDirezione(0, 0); // un tocco semplice ferma il giocatore
+    return;
+  }
+  // Vince l'asse in cui il dito si è spostato di più
+  if (Math.abs(diffX) > Math.abs(diffY)) {
+    cambiaDirezione(diffX > 0 ? 1 : -1, 0);
+  } else {
+    cambiaDirezione(0, diffY > 0 ? 1 : -1);
+  }
+});
+
+// ---------- 6. IL GAME LOOP ----------
+// Il "game loop" è il cuore di ogni videogioco: un ciclo che, circa 60 volte
+// al secondo, aggiorna la logica e ridisegna lo schermo.
+// requestAnimationFrame chiede al browser di chiamare la nostra funzione
+// al prossimo fotogramma.
+let ultimoPasso = 0;
+function loop(tempo) {
+  // Aggiorniamo la logica solo ogni VELOCITA_MS millisecondi,
+  // così la velocità del gioco non dipende da quanto è veloce il telefono.
+  if (tempo - ultimoPasso >= VELOCITA_MS) {
+    aggiorna();
+    ultimoPasso = tempo;
+  }
+  disegna();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
