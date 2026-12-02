@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Neon Capture</title>
+<title>Fluxline</title>
 <style>
   /* Layout: una sola schermata. In alto il punteggio, al centro il campo, sotto le istruzioni.
      Stile scuro scelto di proposito (gioco arcade neon), quindi un solo tema. */
@@ -76,7 +76,7 @@
 </head>
 <body>
 
-<h1>Neon Capture</h1>
+<h1>Fluxline</h1>
 <div class="hud">
   <span>Area <b id="percentuale">0%</b> / 75%</span>
   <span class="vite" id="vite">●●●</span>
@@ -493,7 +493,7 @@ function disegna(tempo) {
     ctx.fillStyle = "rgba(7, 6, 15, 0.7)";
     ctx.fillRect(0, 0, L, A);
     ctx.textAlign = "center";
-    const titoli = { menu: "NEON CAPTURE", vinto: "Livello completato!", perso: "Game over" };
+    const titoli = { menu: "FLUXLINE", vinto: "Livello completato!", perso: "Game over" };
     const righe2 = {
       menu: "Tocca per iniziare",
       vinto: "Hai conquistato il " + Math.floor(percentuale() * 100) + "%. Tocca per rigiocare",
