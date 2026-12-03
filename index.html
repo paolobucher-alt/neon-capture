@@ -130,6 +130,8 @@ const LIVELLI = [
     forma: (u, v) => !((u < 0.32 && v > 0.14 && v < 0.34) || (u > 0.68 && v > 0.44 && v < 0.62) || (u < 0.32 && v > 0.74 && v < 0.9)) },
   { obiettivo: 0.8, nemici: 2, velNemico: 15, scintille: 3, velScintilla: 54,
     forma: (u, v) => !(u > 0.36 && u < 0.64 && v > 0.42 && v < 0.58) && !((u < 0.15 || u > 0.85) && (v < 0.1 || v > 0.9)) },
+  { obiettivo: 0.8, nemici: 3, velNemico: 17, scintille: 3, velScintilla: 50,
+    forma: (u, v) => v < 0.5 || (u > 0.1 && u < 0.55) },
 ];
 
 const MENO_MOVIMENTO = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
